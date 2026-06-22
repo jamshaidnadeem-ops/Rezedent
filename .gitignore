@@ -17,6 +17,6 @@ build/
 venv/
 .venv/
 
-# OS
-.DS_Store
-Thumbs.db
+# Browser automation profiles
+.chrome-apartments-profile/
+apartments_cities_used.txt

@@ -14,6 +14,7 @@ import csv
 import gspread
 from google.oauth2.service_account import Credentials
 import os
+import subprocess
 import pyautogui
 
 pyautogui.FAILSAFE = False   # don't throw if mouse hits corner
@@ -89,6 +90,82 @@ WINDOW_SIZES = [
 ]
 
 
+def get_chrome_major_version():
+    """Detect installed Chrome major version so ChromeDriver matches the browser."""
+    if os.name == "nt":
+        try:
+            import winreg
+
+            registry_paths = [
+                (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Google\Chrome\BLBeacon"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Google\Chrome\BLBeacon"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Google\Chrome\BLBeacon"),
+            ]
+            for hive, subkey in registry_paths:
+                try:
+                    with winreg.OpenKey(hive, subkey) as key:
+                        version, _ = winreg.QueryValueEx(key, "version")
+                        match = re.search(r"(\d+)\.", str(version))
+                        if match:
+                            return int(match.group(1))
+                except OSError:
+                    continue
+        except Exception:
+            pass
+
+    chrome_dirs = [
+        os.path.join(
+            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+            "Google", "Chrome", "Application",
+        ),
+        os.path.join(
+            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+            "Google", "Chrome", "Application",
+        ),
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application"),
+    ]
+    for chrome_dir in chrome_dirs:
+        if not os.path.isdir(chrome_dir):
+            continue
+        try:
+            for entry in os.listdir(chrome_dir):
+                match = re.match(r"^(\d+)\.", entry)
+                if match and os.path.isdir(os.path.join(chrome_dir, entry)):
+                    return int(match.group(1))
+        except Exception:
+            continue
+
+    chrome_paths = [
+        os.path.join(
+            os.environ.get("PROGRAMFILES", r"C:\Program Files"),
+            "Google", "Chrome", "Application", "chrome.exe",
+        ),
+        os.path.join(
+            os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"),
+            "Google", "Chrome", "Application", "chrome.exe",
+        ),
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+    ]
+    for chrome_path in chrome_paths:
+        if not os.path.exists(chrome_path):
+            continue
+        try:
+            result = subprocess.run(
+                [chrome_path, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            output = (result.stdout or result.stderr or "").strip()
+            match = re.search(r"(\d+)\.", output)
+            if match:
+                return int(match.group(1))
+        except Exception:
+            continue
+    return None
+
+
 def get_driver():
     options = uc.ChromeOptions()
     user_agent = random.choice(USER_AGENTS)
@@ -108,7 +185,12 @@ def get_driver():
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--no-sandbox")
 
-    driver = uc.Chrome(options=options, version_main=147, use_subprocess=True)
+    chrome_version = get_chrome_major_version()
+    driver_kwargs = {"options": options, "use_subprocess": True}
+    if chrome_version:
+        driver_kwargs["version_main"] = chrome_version
+        print(f"  [Browser] Chrome major version: {chrome_version}")
+    driver = uc.Chrome(**driver_kwargs)
 
     # Inject stealth patches on every new page load via CDP
     try:
